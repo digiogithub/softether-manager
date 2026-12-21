@@ -5,5 +5,5 @@ Comment=Manage SoftEther VPN Server via its JSON-RPC admin API
 Exec=softether-manager
 Icon=network-vpn
 Terminal=false
-Categories=Network;System;
+Categories=Network;
 Keywords=VPN;SoftEther;Server;Admin;
