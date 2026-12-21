@@ -9,18 +9,36 @@ It talks to SoftEther VPN Server 4.30+ through the official **JSON-RPC admin API
 (`POST https://host:port/api/`), so it works against any reachable server or bridge
 without the Windows binary RPC protocol.
 
+> Unofficial project. Not affiliated with or endorsed by the SoftEther VPN Project or SoftEther Corporation.
+
 ## Install
 
-Requirements: Bun >= 1.5 (build only), a Wayland or X11 session with a GPU (Vulkan).
+Quick install of the latest release (Linux x64, glibc). Puts the binary in
+`~/.local/bin` and a launcher in `~/.local/share/applications`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/digiogithub/softether-manager/main/install.sh | sh
+```
+
+Options: `VERSION=v0.1` for a specific release, `PREFIX=/usr/local` (run with
+`sudo sh`) for a system-wide install, and `sh -s -- --uninstall` to remove it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/digiogithub/softether-manager/main/install.sh | sh -s -- --uninstall
+```
+
+Requirements: a Wayland or X11 session with a GPU (Vulkan). The binary is
+self-contained (no Bun or Node needed).
+
+### Build from source
+
+Requires Bun >= 1.5.
 
 ```sh
 bun install
 bun run build            # dist/softether-manager (AOT native binary, ~136 MB)
 bun run build:trim       # dist/softether-manager-trim (~119 MB)
 ```
-
-The binary runs without Bun. Optional: copy `softether-manager.desktop`, fix `Exec=`,
-and install it into `~/.local/share/applications/`.
 
 ## Usage
 

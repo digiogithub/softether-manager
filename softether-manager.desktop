@@ -2,8 +2,7 @@
 Type=Application
 Name=SoftEther VPN Server Manager
 Comment=Manage SoftEther VPN Server via its JSON-RPC admin API
-# Replace with the absolute path of the AOT binary (bun run build).
-Exec=/opt/softether-manager/softether-manager
+Exec=softether-manager
 Icon=network-vpn
 Terminal=false
 Categories=Network;System;
