@@ -1,0 +1,26 @@
+{
+  "name": "softether-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "bun src/main.tsx",
+    "check": "bun check",
+    "test": "bun test",
+    "build": "bun compile src/main.tsx --outfile dist/softether-manager",
+    "build:trim": "bun compile --trim src/main.tsx --outfile dist/softether-manager-trim",
+    "smoke": "bun scripts/smoke.ts",
+    "mock": "bun mock/server.ts --port 15556 --password mockpass"
+  },
+  "dependencies": {
+    "@gpuix/native": "0.11.0",
+    "@gpuix/react": "0.11.0",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  }
+}

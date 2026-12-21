@@ -1,0 +1,18 @@
+softether-manager
+Copyright 2026 the softether-manager authors. Licensed under the Apache License, Version 2.0.
+
+This product is a Linux port of the user interface of the "SoftEther VPN Server
+Manager" (vpnsmgr) from SoftEther VPN 4.44 Build 9807, and its API types are
+derived from the "SoftEther VPN Server JSON-RPC API Suite Document"
+(src/bin/hamcore/vpnserver_api_doc.html) of the same source tree.
+
+SoftEther VPN
+Copyright (c) Daiyuu Nobori.
+Copyright (c) SoftEther VPN Project, University of Tsukuba, Japan.
+Copyright (c) SoftEther Corporation.
+Copyright (c) all contributors on SoftEther VPN project in GitHub.
+Licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0).
+
+No SoftEther C source code is included; screens, labels and the feature set
+were mirrored from src/Cedar/SM.c, SMInner.h and strtable_en.stb.
