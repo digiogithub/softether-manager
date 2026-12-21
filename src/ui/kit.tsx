@@ -1,7 +1,7 @@
 // Small UI kit on top of GPUIX host elements. Every <text> sets a color.
 
 import type { ReactNode } from "react";
-import type { StyleDesc } from "@gpuix/react";
+import { useGpuixRequired, type StyleDesc } from "@gpuix/react";
 
 export const C = {
   bg: "#0f141b",
@@ -281,7 +281,7 @@ export function Table<R>(props: {
 
 export function Tabs(props: { tabs: string[]; active: string; onChange: (t: string) => void }) {
   return (
-    <Row gap={2} style={{ borderBottomWidth: 1, borderColor: C.border }}>
+    <Row gap={2} style={{ borderBottomWidth: 1, borderColor: C.border, flexWrap: "wrap" }}>
       {props.tabs.map((t) => {
         const on = t === props.active;
         return (
@@ -355,4 +355,53 @@ export function ErrorBar(props: { error: string | null; onClose?: () => void }) 
 
 export function Toolbar(props: { children?: ReactNode }) {
   return <Row gap={6} style={{ flexWrap: "wrap" }}>{props.children}</Row>;
+}
+
+/** Segmented single choice (replaces a combo box for small option sets). */
+export function Choice<V extends string | number>(props: {
+  label?: string;
+  value: V;
+  options: { value: V; label: string }[];
+  onChange: (v: V) => void;
+  testIdPrefix?: string;
+}) {
+  return (
+    <Col gap={4}>
+      {props.label ? <T size={12} color={C.muted}>{props.label}</T> : null}
+      <Row gap={6} style={{ flexWrap: "wrap" }}>
+        {props.options.map((o) => (
+          <Btn
+            key={String(o.value)}
+            label={o.label}
+            small
+            kind={o.value === props.value ? "primary" : "normal"}
+            onClick={() => props.onChange(o.value)}
+            testId={props.testIdPrefix ? `${props.testIdPrefix}-${o.value}` : undefined}
+          />
+        ))}
+      </Row>
+    </Col>
+  );
+}
+
+/** Path input with a native "Browse..." file picker (GPUI promptForPaths). */
+export function PathField(props: { label: string; value: string; onChange: (v: string) => void; width?: number; testId?: string }) {
+  const renderer = useGpuixRequired();
+  const browse = async () => {
+    const paths = await renderer.promptForPaths?.({ files: true, multiple: false, prompt: "Select" });
+    if (paths?.[0]) props.onChange(paths[0]);
+  };
+  return (
+    <Row gap={6} style={{ alignItems: "flex-end" }}>
+      <Field label={props.label} value={props.value} onChange={props.onChange} width={(props.width ?? 420) - 90} testId={props.testId} />
+      {renderer.promptForPaths ? <Btn label="Browse..." onClick={() => void browse()} /> : null}
+    </Row>
+  );
+}
+
+/** Short status line (ok / error) under a form. */
+export function Note(props: { ok?: string | null; error?: string | null }) {
+  if (props.error) return <ErrorBar error={props.error} />;
+  if (props.ok) return <T size={12} color={C.ok}>{props.ok}</T>;
+  return null;
 }

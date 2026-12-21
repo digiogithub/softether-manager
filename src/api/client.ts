@@ -11,6 +11,9 @@ import type {
   DDnsStatus, GroupItem, GroupParams, HubItem, HubStatus, LinkItem, Listener,
   LogFileItem, SecureNatStatus, ServerInfo, ServerStatus, SessionItem, TestResult,
   UserDetail, UserItem, UserParams,
+  BridgeSupport, CaItem, CrlEntry, CrlItem, DhcpEntry, EthDevice, EtherIpId, FarmConnectionStatus,
+  FarmInfo, FarmMember, FarmSetting, HubRadius, IPsecServices, LocalBridge, NatEntry,
+  OpenVpnConfigFile, OpenVpnSstpConfig, SecureNatOption, ServerCert,
 } from "./types.ts";
 
 export interface ConnectionParams {
@@ -168,7 +171,82 @@ export class VpnServerRpc {
   enumLogFile() { return this.call<{ LogFiles: LogFileItem[] }>("EnumLogFile").then((r) => r.LogFiles ?? []); }
   getDDnsClientStatus() { return this.call<DDnsStatus>("GetDDnsClientStatus"); }
   getAzureStatus() { return this.call<AzureStatus>("GetAzureStatus"); }
+
+  // ---- IPsec / L2TP / EtherIP
+  getIPsecServices() { return this.call<IPsecServices>("GetIPsecServices"); }
+  setIPsecServices(p: IPsecServices) { return this.call<IPsecServices>("SetIPsecServices", p); }
+  enumEtherIpId() { return this.call<{ Settings: EtherIpId[] }>("EnumEtherIpId").then((r) => r.Settings ?? []); }
+  addEtherIpId(p: EtherIpId) { return this.call("AddEtherIpId", p); }
+  deleteEtherIpId(id: string) { return this.call("DeleteEtherIpId", { Id_str: id }); }
+
+  // ---- OpenVPN / SSTP
+  getOpenVpnSstpConfig() { return this.call<OpenVpnSstpConfig>("GetOpenVpnSstpConfig"); }
+  setOpenVpnSstpConfig(p: OpenVpnSstpConfig) { return this.call<OpenVpnSstpConfig>("SetOpenVpnSstpConfig", p); }
+  /** Returns the ZIP with sample OpenVPN client configs. */
+  async makeOpenVpnConfigFile(): Promise<{ fileName: string; zip: Uint8Array }> {
+    const r = await this.call<OpenVpnConfigFile>("MakeOpenVpnConfigFile");
+    return { fileName: r.FilePath_str || "openvpn_config.zip", zip: Buffer.from(r.Buffer_bin, "base64") };
+  }
+
+  // ---- RADIUS (per hub)
+  /** The real server returns HubName_str "" (and port 0 when unset): normalise. */
+  getHubRadius(hub: string) {
+    return this.call<HubRadius>("GetHubRadius", { HubName_str: hub }).then((r) => ({ ...r, HubName_str: hub, RadiusPort_u32: r.RadiusPort_u32 || 1812 }));
+  }
+  setHubRadius(p: HubRadius) { return this.call("SetHubRadius", p); }
+
+  // ---- Trusted CA / CRL (per hub)
+  enumCa(hub: string) { return this.call<{ CAList: CaItem[] }>("EnumCa", { HubName_str: hub }).then((r) => r.CAList ?? []); }
+  addCa(hub: string, certDerB64: string) { return this.call("AddCa", { HubName_str: hub, Cert_bin: certDerB64 }); }
+  getCa(hub: string, key: number) { return this.call<{ Cert_bin: string }>("GetCa", { HubName_str: hub, Key_u32: key }); }
+  deleteCa(hub: string, key: number) { return this.call("DeleteCa", { HubName_str: hub, Key_u32: key }); }
+  enumCrl(hub: string) { return this.call<{ CRLList: CrlItem[] }>("EnumCrl", { HubName_str: hub }).then((r) => r.CRLList ?? []); }
+  addCrl(p: CrlEntry) { return this.call("AddCrl", p); }
+  delCrl(hub: string, key: number) { return this.call("DelCrl", { HubName_str: hub, Key_u32: key }); }
+
+  // ---- Server certificate / cipher
+  getServerCert() { return this.call<ServerCert>("GetServerCert"); }
+  setServerCert(p: ServerCert) { return this.call("SetServerCert", p); }
+  /** Regenerate a self-signed server certificate with the given CN. */
+  regenerateServerCert(commonName: string) { return this.call("RegenerateServerCert", { StrValue_str: commonName }); }
+  getServerCipher() { return this.call<{ String_str: string }>("GetServerCipher").then((r) => r.String_str); }
+  setServerCipher(name: string) { return this.call("SetServerCipher", { String_str: name }); }
+
+  // ---- SecureNAT (per hub)
+  enableSecureNat(hub: string) { return this.call("EnableSecureNAT", { HubName_str: hub }); }
+  disableSecureNat(hub: string) { return this.call("DisableSecureNAT", { HubName_str: hub }); }
+  getSecureNatOption(hub: string) { return this.call<SecureNatOption>("GetSecureNATOption", { RpcHubName_str: hub }); }
+  setSecureNatOption(p: SecureNatOption) { return this.call("SetSecureNATOption", p); }
+  enumNat(hub: string) { return this.call<{ NatTable: NatEntry[] }>("EnumNAT", { HubName_str: hub }).then((r) => r.NatTable ?? []); }
+  enumDhcp(hub: string) { return this.call<{ DhcpTable: DhcpEntry[] }>("EnumDHCP", { HubName_str: hub }).then((r) => r.DhcpTable ?? []); }
+
+  // ---- Local bridge
+  getBridgeSupport() { return this.call<BridgeSupport>("GetBridgeSupport"); }
+  enumEthernet() { return this.call<{ EthList: EthDevice[] }>("EnumEthernet").then((r) => r.EthList ?? []); }
+  enumLocalBridge() { return this.call<{ LocalBridgeList: LocalBridge[] }>("EnumLocalBridge").then((r) => r.LocalBridgeList ?? []); }
+  addLocalBridge(device: string, hub: string, tap: boolean) {
+    return this.call("AddLocalBridge", { DeviceName_str: device, HubNameLB_str: hub, TapMode_bool: tap });
+  }
+  deleteLocalBridge(device: string, hub: string) { return this.call("DeleteLocalBridge", { DeviceName_str: device, HubNameLB_str: hub }); }
+
+  // ---- Clustering
+  getFarmSetting() {
+    return this.call<FarmSetting>("GetFarmSetting").then((r) => ({ ...r, Ports_u32: r.Ports_u32 ?? [], NumPort_u32: r.Ports_u32?.length ?? 0 }));
+  }
+  /** Changing the server type makes the server restart its services; the admin session drops. */
+  setFarmSetting(p: FarmSetting) { return this.call("SetFarmSetting", { ...p, NumPort_u32: p.Ports_u32.length }); }
+  enumFarmMember() { return this.call<{ FarmMemberList: FarmMember[] }>("EnumFarmMember").then((r) => r.FarmMemberList ?? []); }
+  getFarmInfo(id: number) { return this.call<FarmInfo>("GetFarmInfo", { Id_u32: id }); }
+  getFarmConnectionStatus() { return this.call<FarmConnectionStatus>("GetFarmConnectionStatus"); }
 }
+
+/** SoftEther's TLS cipher names (Mayaqua/Network.c cipher_list), shown in the cipher picker. */
+export const SERVER_CIPHERS = [
+  "RC4-MD5", "RC4-SHA", "AES128-SHA", "AES256-SHA", "DES-CBC-SHA", "DES-CBC3-SHA", "DHE-RSA-AES128-SHA",
+  "DHE-RSA-AES256-SHA", "AES128-GCM-SHA256", "AES128-SHA256", "AES256-GCM-SHA384", "AES256-SHA256",
+  "DHE-RSA-AES128-GCM-SHA256", "DHE-RSA-AES128-SHA256", "DHE-RSA-AES256-GCM-SHA384", "DHE-RSA-AES256-SHA256",
+  "ECDHE-RSA-AES128-GCM-SHA256", "ECDHE-RSA-AES128-SHA256", "ECDHE-RSA-AES256-GCM-SHA384", "ECDHE-RSA-AES256-SHA384",
+];
 
 /** Decode the base64 FileData_bin of GetConfig into text. */
 export function decodeConfig(c: ConfigFile): string {

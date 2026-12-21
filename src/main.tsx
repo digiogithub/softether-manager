@@ -67,7 +67,10 @@ function App() {
   useEffect(() => {
     if (!SMOKE) return;
     const { profile, password } = smokeProfile();
-    const t = setTimeout(() => smokeFail("timeout after 20s"), 20000);
+    // Until the hub list is painted; the E2E scenario has its own timeouts.
+    const t = setTimeout(() => {
+      if (!smokeDone.current) smokeFail("timeout after 20s waiting for the hub list");
+    }, 20000);
     connect(profile, password).then(
       (s) => setSession(s),
       (e) => {
@@ -98,9 +101,9 @@ function App() {
             runtime: typeof Bun !== "undefined" ? `bun ${Bun.version}` : "unknown",
           };
           console.log("SMOKE_OK " + JSON.stringify(out));
-          if (process.env.SMOKE_E2E === "1") {
+          if (process.env.SMOKE_E2E) {
             import("./e2e.ts")
-              .then((m) => m.runE2E(renderer))
+              .then((m) => m.runE2E(renderer, session.rpc, process.env.SMOKE_E2E))
               .then(
                 (steps) => {
                   console.log("E2E_OK " + JSON.stringify(steps));

@@ -39,14 +39,14 @@ for (const r of runners) {
   for (const t of targets) {
     const t0 = performance.now();
     const proc = Bun.spawn(r.cmd, { env: { ...process.env, ...t.env, SMOKE: "1" }, stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => proc.kill(), 30000);
+    const timer = setTimeout(() => proc.kill(), 120000);
     const out = await new Response(proc.stdout).text();
     const code = await proc.exited;
     clearTimeout(timer);
     const wall = Math.round(performance.now() - t0);
     const line = out.split("\n").find((l) => l.startsWith("SMOKE_OK "));
     const e2e = out.split("\n").find((l) => l.startsWith("E2E_OK "));
-    const needE2E = process.env.SMOKE_E2E === "1";
+    const needE2E = !!process.env.SMOKE_E2E;
     if (code === 0 && line && (!needE2E || e2e)) {
       console.log(`PASS ${r.name} vs ${t.name} (wall ${wall} ms): ${line.slice(9)}${e2e ? ` ${e2e}` : ""}`);
     } else {

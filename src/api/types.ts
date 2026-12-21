@@ -160,6 +160,10 @@ export interface UserParams {
   RadiusUsername_utf?: string;
   NtUsername_utf?: string;
   CommonName_utf?: string;
+  /** Fixed client certificate for AuthType 2 (DER, base64). */
+  UserX_bin?: Bin;
+  /** Optional serial restriction for AuthType 3 (signed cert). */
+  Serial_bin?: Bin;
   /** Existing password hashes from GetUser; resend them to keep the password unchanged. */
   HashedKey_bin?: Bin;
   NtLmSecureHash_bin?: Bin;
@@ -177,6 +181,11 @@ export interface UserDetail extends Traffic {
   ExpireTime_dt: Dt;
   AuthType_u32: number;
   NumLogin_u32: number;
+  UserX_bin?: Bin;
+  Serial_bin?: Bin;
+  CommonName_utf?: string;
+  RadiusUsername_utf?: string;
+  NtUsername_utf?: string;
   HashedKey_bin?: Bin;
   NtLmSecureHash_bin?: Bin;
 }
@@ -301,4 +310,201 @@ export interface CapsItem {
   CapsName_str: string;
   CapsValue_u32: number;
   CapsDescrption_utf: string;
+}
+
+// ---- Iteration 2: protocols, certificates, SecureNAT, bridge, clustering
+
+export interface IPsecServices {
+  L2TP_Raw_bool: boolean;
+  L2TP_IPsec_bool: boolean;
+  EtherIP_IPsec_bool: boolean;
+  /** IPsec pre-shared key (max 9 chars recommended by SoftEther for Android). */
+  IPsec_Secret_str: string;
+  L2TP_DefaultHub_str: string;
+}
+
+export interface EtherIpId {
+  Id_str: string;
+  HubName_str: string;
+  UserName_str: string;
+  Password_str: string;
+}
+
+export interface OpenVpnSstpConfig {
+  EnableOpenVPN_bool: boolean;
+  /** Comma / space separated UDP ports, e.g. "1194". */
+  OpenVPNPortList_str: string;
+  EnableSSTP_bool: boolean;
+}
+
+export interface OpenVpnConfigFile {
+  ServerName_str: string;
+  FilePath_str: string;
+  Offset_u32: number;
+  /** ZIP archive with sample .ovpn files (base64). */
+  Buffer_bin: Bin;
+}
+
+export interface HubRadius {
+  HubName_str: string;
+  RadiusServerName_str: string;
+  RadiusPort_u32: number;
+  RadiusSecret_str: string;
+  RadiusRetryInterval_u32: number;
+}
+
+export interface CaItem {
+  Key_u32: number;
+  SubjectName_utf: string;
+  IssuerName_utf: string;
+  Expires_dt: Dt;
+}
+
+export interface CrlItem {
+  Key_u32: number;
+  CrlInfo_utf: string;
+}
+
+export interface CrlEntry {
+  HubName_str: string;
+  Key_u32?: number;
+  CommonName_utf?: string;
+  Organization_utf?: string;
+  Unit_utf?: string;
+  Country_utf?: string;
+  State_utf?: string;
+  Local_utf?: string;
+  Serial_bin?: Bin;
+  DigestMD5_bin?: Bin;
+  DigestSHA1_bin?: Bin;
+}
+
+export interface ServerCert {
+  /** X.509 certificate, DER (base64). */
+  Cert_bin: Bin;
+  /** Private key, DER (base64). Sensitive. */
+  Key_bin: Bin;
+}
+
+export interface SecureNatOption {
+  RpcHubName_str: string;
+  MacAddress_bin: Bin;
+  Ip_ip: string;
+  Mask_ip: string;
+  UseNat_bool: boolean;
+  Mtu_u32: number;
+  NatTcpTimeout_u32: number;
+  NatUdpTimeout_u32: number;
+  UseDhcp_bool: boolean;
+  DhcpLeaseIPStart_ip: string;
+  DhcpLeaseIPEnd_ip: string;
+  DhcpSubnetMask_ip: string;
+  DhcpExpireTimeSpan_u32: number;
+  DhcpGatewayAddress_ip: string;
+  DhcpDnsServerAddress_ip: string;
+  DhcpDnsServerAddress2_ip: string;
+  DhcpDomainName_str: string;
+  SaveLog_bool: boolean;
+  ApplyDhcpPushRoutes_bool: boolean;
+  DhcpPushRoutes_str: string;
+}
+
+export interface NatEntry {
+  Id_u32: number;
+  Protocol_u32: number; // 0 TCP, 1 UDP, 2 DNS, 3 ICMP
+  SrcIp_ip: string;
+  SrcHost_str: string;
+  SrcPort_u32: number;
+  DestIp_ip: string;
+  DestHost_str: string;
+  DestPort_u32: number;
+  CreatedTime_dt: Dt;
+  LastCommTime_dt: Dt;
+  SendSize_u64: number;
+  RecvSize_u64: number;
+  TcpStatus_u32: number;
+}
+
+export interface DhcpEntry {
+  Id_u32: number;
+  LeasedTime_dt: Dt;
+  ExpireTime_dt: Dt;
+  MacAddress_bin: Bin;
+  IpAddress_ip: string;
+  Mask_u32: number;
+  Hostname_str: string;
+}
+
+export interface EthDevice {
+  DeviceName_str: string;
+  NetworkConnectionName_utf: string;
+}
+
+export interface LocalBridge {
+  DeviceName_str: string;
+  HubNameLB_str: string;
+  Online_bool: boolean;
+  Active_bool: boolean;
+  TapMode_bool: boolean;
+}
+
+export interface BridgeSupport {
+  IsBridgeSupportedOs_bool: boolean;
+  IsWinPcapNeeded_bool: boolean;
+}
+
+export interface FarmSetting {
+  /** 0 standalone, 1 cluster controller, 2 cluster member */
+  ServerType_u32: number;
+  NumPort_u32: number;
+  Ports_u32: number[];
+  PublicIp_ip: string;
+  ControllerName_str: string;
+  ControllerPort_u32: number;
+  MemberPasswordPlaintext_str: string;
+  Weight_u32: number;
+  ControllerOnly_bool: boolean;
+}
+
+export interface FarmMember {
+  Id_u32: number;
+  Controller_bool: boolean;
+  ConnectedTime_dt: Dt;
+  Ip_ip: string;
+  Hostname_str: string;
+  Point_u32: number;
+  NumSessions_u32: number;
+  NumTcpConnections_u32: number;
+  NumHubs_u32: number;
+  AssignedClientLicense_u32: number;
+  AssignedBridgeLicense_u32: number;
+}
+
+export interface FarmInfo {
+  Id_u32: number;
+  Controller_bool: boolean;
+  ConnectedTime_dt: Dt;
+  Ip_ip: string;
+  Hostname_str: string;
+  Point_u32: number;
+  NumPort_u32: number;
+  Ports_u32: number[];
+  NumFarmHub_u32: number;
+  HubsList: { HubName_str: string; DynamicHub_bool: boolean }[];
+  NumSessions_u32: number;
+  NumTcpConnections_u32: number;
+  Weight_u32: number;
+}
+
+export interface FarmConnectionStatus {
+  Ip_ip: string;
+  Port_u32: number;
+  Online_bool: boolean;
+  LastError_u32: number;
+  StartedTime_dt: Dt;
+  FirstConnectedTime_dt: Dt;
+  CurrentConnectedTime_dt: Dt;
+  NumTry_u32: number;
+  NumConnected_u32: number;
+  NumFailed_u32: number;
 }

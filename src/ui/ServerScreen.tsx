@@ -10,10 +10,12 @@ import { decodeConfig, errorMessage } from "../api/client.ts";
 import { bytes, CONNECTION_TYPES, dateTime, HUB_TYPES, SERVER_TYPES, uptime, validHubName } from "../api/format.ts";
 import type { HubItem, ServerStatus } from "../api/types.ts";
 import type { Session } from "./ConnectScreen.tsx";
+import { IPsecTab, OpenVpnTab } from "./ProtocolTabs.tsx";
+import { BridgeTab, CertTab, ClusterTab } from "./ServerExtraTabs.tsx";
 import { useAction, useLoad } from "./hooks.ts";
 import { Badge, Btn, C, Check, Col, Confirm, ErrorBar, Field, KV, Modal, Panel, Row, T, Table, Tabs, Toolbar } from "./kit.tsx";
 
-const SERVER_TABS = ["Virtual Hubs", "Listeners", "Server Status", "Connections", "Config & Logs", "DDNS / Azure"];
+const SERVER_TABS = ["Virtual Hubs", "Listeners", "IPsec / L2TP", "OpenVPN / SSTP", "Encryption & Cert", "Local Bridge", "Clustering", "Server Status", "Connections", "Config & Logs", "DDNS / Azure"];
 
 export function ServerScreen(props: {
   session: Session;
@@ -42,6 +44,11 @@ export function ServerScreen(props: {
       <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0 }}>
         {tab === "Virtual Hubs" ? <HubsTab session={props.session} onManageHub={props.onManageHub} onHubsLoaded={props.onHubsLoaded} /> : null}
         {tab === "Listeners" ? <ListenersTab session={props.session} /> : null}
+        {tab === "IPsec / L2TP" ? <IPsecTab session={props.session} /> : null}
+        {tab === "OpenVPN / SSTP" ? <OpenVpnTab session={props.session} /> : null}
+        {tab === "Encryption & Cert" ? <CertTab session={props.session} /> : null}
+        {tab === "Local Bridge" ? <BridgeTab session={props.session} /> : null}
+        {tab === "Clustering" ? <ClusterTab session={props.session} /> : null}
         {tab === "Server Status" ? <StatusTab session={props.session} /> : null}
         {tab === "Connections" ? <ConnectionsTab session={props.session} /> : null}
         {tab === "Config & Logs" ? <ConfigTab session={props.session} /> : null}

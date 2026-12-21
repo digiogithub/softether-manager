@@ -4,6 +4,7 @@
 //
 // Usage: bun mock/server.ts [--port 15556] [--password secret] [--tls]
 
+import { X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ const NEVER = "1970-01-01T09:00:00.000Z";
 
 interface MockUser {
   Name_str: string; GroupName_str: string; Realname_utf: string; Note_utf: string;
-  AuthType_u32: number; Auth_Password_str?: string; hash?: string; NumLogin_u32: number; CreatedTime_dt: string;
+  AuthType_u32: number; Auth_Password_str?: string; hash?: string; auth?: Record<string, unknown>; NumLogin_u32: number; CreatedTime_dt: string;
 }
 interface MockHub {
   HubName_str: string; Online_bool: boolean; HubType_u32: number; CreatedTime_dt: string;
@@ -30,6 +31,43 @@ export interface MockState {
   hubs: MockHub[];
   startTime: string;
   calls: string[];
+  ipsec: { L2TP_Raw_bool: boolean; L2TP_IPsec_bool: boolean; EtherIP_IPsec_bool: boolean; IPsec_Secret_str: string; L2TP_DefaultHub_str: string };
+  etherIp: { Id_str: string; HubName_str: string; UserName_str: string; Password_str: string }[];
+  ovpn: { EnableOpenVPN_bool: boolean; OpenVPNPortList_str: string; EnableSSTP_bool: boolean };
+  cert: { Cert_bin: string; Key_bin: string } | null;
+  cipher: string;
+  bridges: { DeviceName_str: string; HubNameLB_str: string; Online_bool: boolean; Active_bool: boolean; TapMode_bool: boolean }[];
+  farm: { ServerType_u32: number; Ports_u32: number[]; PublicIp_ip: string; ControllerName_str: string; ControllerPort_u32: number; MemberPasswordPlaintext_str: string; Weight_u32: number; ControllerOnly_bool: boolean };
+  hubExt: Record<string, HubExt>;
+}
+
+interface HubExt {
+  radius: { RadiusServerName_str: string; RadiusPort_u32: number; RadiusSecret_str: string; RadiusRetryInterval_u32: number };
+  ca: { Key_u32: number; Cert_bin: string; SubjectName_utf: string; IssuerName_utf: string; Expires_dt: string }[];
+  crl: { Key_u32: number; CommonName_utf: string; Serial_bin: string }[];
+  natEnabled: boolean;
+  nat: Record<string, unknown>;
+  nextKey: number;
+}
+
+function hubExt(state: MockState, hub: string): HubExt {
+  const k = hub.toLowerCase();
+  state.hubExt[k] ??= {
+    radius: { RadiusServerName_str: "", RadiusPort_u32: 1812, RadiusSecret_str: "", RadiusRetryInterval_u32: 500 },
+    ca: [], crl: [], natEnabled: false, nextKey: 1,
+    nat: {
+      MacAddress_bin: Buffer.from([0x5e, 0x00, 0x00, 0x11, 0x22, 0x33]).toString("base64"), Ip_ip: "192.168.30.1", Mask_ip: "255.255.255.0",
+      UseNat_bool: true, Mtu_u32: 1500, NatTcpTimeout_u32: 1800, NatUdpTimeout_u32: 60, UseDhcp_bool: true,
+      DhcpLeaseIPStart_ip: "192.168.30.10", DhcpLeaseIPEnd_ip: "192.168.30.200", DhcpSubnetMask_ip: "255.255.255.0",
+      DhcpExpireTimeSpan_u32: 7200, DhcpGatewayAddress_ip: "192.168.30.1", DhcpDnsServerAddress_ip: "192.168.30.1",
+      DhcpDnsServerAddress2_ip: "0.0.0.0", DhcpDomainName_str: "", SaveLog_bool: true, ApplyDhcpPushRoutes_bool: false, DhcpPushRoutes_str: "",
+    },
+  };
+  return state.hubExt[k]!;
+}
+
+function pemToDerB64(pem: string): string {
+  return pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
 }
 
 function seedState(): MockState {
@@ -37,6 +75,14 @@ function seedState(): MockState {
   return {
     startTime: new Date(Date.now() - 3 * 3600_000 - 17 * 60_000).toISOString(),
     calls: [],
+    ipsec: { L2TP_Raw_bool: false, L2TP_IPsec_bool: false, EtherIP_IPsec_bool: false, IPsec_Secret_str: "fake-psk", L2TP_DefaultHub_str: "DEFAULT" },
+    etherIp: [],
+    ovpn: { EnableOpenVPN_bool: false, OpenVPNPortList_str: "1194", EnableSSTP_bool: false },
+    cert: null,
+    cipher: "AES128-SHA",
+    bridges: [],
+    farm: { ServerType_u32: 0, Ports_u32: [], PublicIp_ip: "0.0.0.0", ControllerName_str: "", ControllerPort_u32: 443, MemberPasswordPlaintext_str: "", Weight_u32: 100, ControllerOnly_bool: false },
+    hubExt: {},
     listeners: [
       { Ports_u32: 443, Enables_bool: true, Errors_bool: false },
       { Ports_u32: 992, Enables_bool: true, Errors_bool: false },
@@ -176,7 +222,7 @@ export function handle(state: MockState, method: string, p: P, hubAdmin: string 
         NumSessions_u32: h.sessions.length, NumSessionsClient_u32: h.sessions.filter((s) => !s.SecureNATMode_bool).length,
         NumSessionsBridge_u32: 0, NumAccessLists_u32: h.access.length, NumUsers_u32: h.users.length, NumGroups_u32: h.groups.length,
         NumMacTables_u32: h.sessions.length, NumIpTables_u32: h.sessions.length, ...traffic(),
-        SecureNATEnabled_bool: h.sessions.some((s) => s.SecureNATMode_bool), LastCommTime_dt: now(), LastLoginTime_dt: now(),
+        SecureNATEnabled_bool: hubExt(state, h.HubName_str).natEnabled, LastCommTime_dt: now(), LastLoginTime_dt: now(),
         CreatedTime_dt: h.CreatedTime_dt, NumLogin_u32: 15,
       };
     }
@@ -196,8 +242,8 @@ export function handle(state: MockState, method: string, p: P, hubAdmin: string 
       const h = hubOf();
       const u = h.users.find((x) => x.Name_str.toLowerCase() === String(p.Name_str).toLowerCase());
       if (!u) throw ERR_OBJECT_NOT_FOUND();
-      const { hash, ...pub } = u;
-      return { HubName_str: h.HubName_str, ...pub, Auth_Password_str: "", HashedKey_bin: hash ?? "", NtLmSecureHash_bin: hash ?? "", UpdatedTime_dt: u.CreatedTime_dt, ExpireTime_dt: NEVER, ...traffic() };
+      const { hash, auth, ...pub } = u;
+      return { HubName_str: h.HubName_str, ...pub, ...auth, Auth_Password_str: "", HashedKey_bin: hash ?? "", NtLmSecureHash_bin: hash ?? "", UpdatedTime_dt: u.CreatedTime_dt, ExpireTime_dt: NEVER, ...traffic() };
     }
     case "CreateUser":
     case "SetUser": {
@@ -215,6 +261,10 @@ export function handle(state: MockState, method: string, p: P, hubAdmin: string 
       u.Note_utf = String(p.Note_utf ?? "");
       u.AuthType_u32 = Number(p.AuthType_u32 ?? 1);
       // Like the real server: no password and no hashes => hash is zeroed.
+      u.auth = {
+        UserX_bin: p.UserX_bin ?? "", CommonName_utf: p.CommonName_utf ?? "", Serial_bin: p.Serial_bin ?? "",
+        RadiusUsername_utf: p.RadiusUsername_utf ?? "", NtUsername_utf: p.NtUsername_utf ?? "",
+      };
       if (p.Auth_Password_str) u.hash = Buffer.from(`h:${p.Auth_Password_str}`).toString("base64");
       else u.hash = typeof p.HashedKey_bin === "string" ? p.HashedKey_bin : "";
       if (!existing) h.users.push(u);
@@ -310,6 +360,204 @@ export function handle(state: MockState, method: string, p: P, hubAdmin: string 
       return { LogFiles: [{ ServerName_str: "mock-host", FilePath_str: "server_log/vpn_20261221.log", FileSize_u32: 20480, UpdatedTime_dt: now() }] };
     case "GetDDnsClientStatus": serverOnly(); throw ERR_UNSUPPORTED();
     case "GetAzureStatus": serverOnly(); return { IsEnabled_bool: false, IsConnected_bool: false };
+
+    // ---- IPsec / EtherIP
+    case "GetIPsecServices": serverOnly(); return { ...state.ipsec };
+    case "SetIPsecServices": {
+      serverOnly();
+      const hub = String(p.L2TP_DefaultHub_str ?? "");
+      if (hub && !state.hubs.some((h) => h.HubName_str.toLowerCase() === hub.toLowerCase())) throw ERR_HUB_NOT_FOUND();
+      state.ipsec = {
+        L2TP_Raw_bool: !!p.L2TP_Raw_bool, L2TP_IPsec_bool: !!p.L2TP_IPsec_bool, EtherIP_IPsec_bool: !!p.EtherIP_IPsec_bool,
+        IPsec_Secret_str: String(p.IPsec_Secret_str ?? ""), L2TP_DefaultHub_str: hub,
+      };
+      return { ...state.ipsec };
+    }
+    case "EnumEtherIpId": serverOnly(); return { Settings: state.etherIp };
+    case "AddEtherIpId": {
+      serverOnly();
+      if (!p.Id_str) throw new RpcErr(9, "Invalid parameter.");
+      if (state.etherIp.some((e) => e.Id_str === p.Id_str)) throw ERR_OBJECT_EXISTS();
+      state.etherIp.push({ Id_str: String(p.Id_str), HubName_str: String(p.HubName_str ?? ""), UserName_str: String(p.UserName_str ?? ""), Password_str: String(p.Password_str ?? "") });
+      return p;
+    }
+    case "DeleteEtherIpId": {
+      serverOnly();
+      const i = state.etherIp.findIndex((e) => e.Id_str === p.Id_str);
+      if (i < 0) throw ERR_OBJECT_NOT_FOUND();
+      return state.etherIp.splice(i, 1)[0];
+    }
+
+    // ---- OpenVPN / SSTP
+    case "GetOpenVpnSstpConfig": serverOnly(); return { ...state.ovpn };
+    case "SetOpenVpnSstpConfig":
+      serverOnly();
+      state.ovpn = { EnableOpenVPN_bool: !!p.EnableOpenVPN_bool, OpenVPNPortList_str: String(p.OpenVPNPortList_str ?? ""), EnableSSTP_bool: !!p.EnableSSTP_bool };
+      return { ...state.ovpn };
+    case "MakeOpenVpnConfigFile": {
+      serverOnly();
+      // A tiny but valid empty ZIP (end-of-central-directory record only).
+      const zip = new Uint8Array(22);
+      zip.set([0x50, 0x4b, 0x05, 0x06]);
+      return { ServerName_str: "mock-host", FilePath_str: "mock-host_openvpn_config.zip", Offset_u32: 0, Buffer_bin: Buffer.from(zip).toString("base64") };
+    }
+
+    // ---- RADIUS / CA / CRL
+    // Like the real server: HubName_str comes back empty.
+    case "GetHubRadius": { const h = hubOf(); return { HubName_str: "", ...hubExt(state, h.HubName_str).radius }; }
+    case "SetHubRadius": {
+      const h = hubOf();
+      hubExt(state, h.HubName_str).radius = {
+        RadiusServerName_str: String(p.RadiusServerName_str ?? ""), RadiusPort_u32: Number(p.RadiusPort_u32 ?? 1812),
+        RadiusSecret_str: String(p.RadiusSecret_str ?? ""), RadiusRetryInterval_u32: Number(p.RadiusRetryInterval_u32 ?? 500),
+      };
+      return p;
+    }
+    case "EnumCa": {
+      const h = hubOf();
+      return { HubName_str: h.HubName_str, CAList: hubExt(state, h.HubName_str).ca.map(({ Cert_bin: _c, ...rest }) => rest) };
+    }
+    case "AddCa": {
+      const h = hubOf();
+      const e = hubExt(state, h.HubName_str);
+      let subject = "CN=unknown";
+      let expires = "2030-01-01T00:00:00.000Z";
+      try {
+        const x = new X509Certificate(Buffer.from(String(p.Cert_bin), "base64"));
+        subject = x.subject.replace(/\n/g, ", ");
+        expires = new Date(x.validTo).toISOString();
+      } catch {
+        throw new RpcErr(9, "Invalid parameter.");
+      }
+      e.ca.push({ Key_u32: e.nextKey++, Cert_bin: String(p.Cert_bin), SubjectName_utf: subject, IssuerName_utf: subject, Expires_dt: expires });
+      return p;
+    }
+    case "GetCa": {
+      const c = hubExt(state, hubOf().HubName_str).ca.find((x) => x.Key_u32 === p.Key_u32);
+      if (!c) throw ERR_OBJECT_NOT_FOUND();
+      return { HubName_str: p.HubName_str, Key_u32: c.Key_u32, Cert_bin: c.Cert_bin };
+    }
+    case "DeleteCa": {
+      const e = hubExt(state, hubOf().HubName_str);
+      const i = e.ca.findIndex((x) => x.Key_u32 === p.Key_u32);
+      if (i < 0) throw ERR_OBJECT_NOT_FOUND();
+      e.ca.splice(i, 1);
+      return p;
+    }
+    case "EnumCrl": {
+      const h = hubOf();
+      return { HubName_str: h.HubName_str, CRLList: hubExt(state, h.HubName_str).crl.map((c) => ({ Key_u32: c.Key_u32, CrlInfo_utf: `CN=${c.CommonName_utf}${c.Serial_bin ? ", Serial=" + Buffer.from(c.Serial_bin, "base64").toString("hex") : ""}` })) };
+    }
+    case "AddCrl": {
+      const e = hubExt(state, hubOf().HubName_str);
+      const key = e.nextKey++;
+      e.crl.push({ Key_u32: key, CommonName_utf: String(p.CommonName_utf ?? ""), Serial_bin: String(p.Serial_bin ?? "") });
+      return { ...p, Key_u32: key };
+    }
+    case "DelCrl": {
+      const e = hubExt(state, hubOf().HubName_str);
+      const i = e.crl.findIndex((x) => x.Key_u32 === p.Key_u32);
+      if (i < 0) throw ERR_OBJECT_NOT_FOUND();
+      e.crl.splice(i, 1);
+      return p;
+    }
+
+    // ---- server cert / cipher
+    case "GetServerCert": {
+      serverOnly();
+      if (!state.cert) {
+        const c = selfSignedCert("mock-host");
+        state.cert = { Cert_bin: pemToDerB64(c.cert), Key_bin: pemToDerB64(c.key) };
+      }
+      return { ...state.cert };
+    }
+    case "SetServerCert":
+      serverOnly();
+      if (!p.Cert_bin || !p.Key_bin) throw new RpcErr(9, "Invalid parameter.");
+      state.cert = { Cert_bin: String(p.Cert_bin), Key_bin: String(p.Key_bin) };
+      return p;
+    case "RegenerateServerCert": {
+      serverOnly();
+      const c = selfSignedCert(String(p.StrValue_str || "mock-host"));
+      state.cert = { Cert_bin: pemToDerB64(c.cert), Key_bin: pemToDerB64(c.key) };
+      return { IntValue_u32: 0, Int64Value_u64: 0, StrValue_str: String(p.StrValue_str ?? ""), UniStrValue_utf: "" };
+    }
+    case "GetServerCipher": serverOnly(); return { String_str: state.cipher };
+    case "SetServerCipher": serverOnly(); state.cipher = String(p.String_str ?? ""); return p;
+
+    // ---- SecureNAT
+    case "EnableSecureNAT": hubExt(state, hubOf().HubName_str).natEnabled = true; return p;
+    case "DisableSecureNAT": hubExt(state, hubOf().HubName_str).natEnabled = false; return p;
+    case "GetSecureNATOption": {
+      const h = hubOf(String(p.RpcHubName_str ?? ""));
+      return { RpcHubName_str: h.HubName_str, ...hubExt(state, h.HubName_str).nat };
+    }
+    case "SetSecureNATOption": {
+      const h = hubOf(String(p.RpcHubName_str ?? ""));
+      const { RpcHubName_str: _n, ...rest } = p;
+      hubExt(state, h.HubName_str).nat = { ...hubExt(state, h.HubName_str).nat, ...rest };
+      return p;
+    }
+    case "EnumNAT": {
+      const h = hubOf();
+      if (!hubExt(state, h.HubName_str).natEnabled) return { HubName_str: h.HubName_str, NatTable: [] };
+      return { HubName_str: h.HubName_str, NatTable: [{ Id_u32: 1, Protocol_u32: 0, SrcIp_ip: "192.168.30.10", SrcHost_str: "", SrcPort_u32: 50000, DestIp_ip: "198.51.100.7", DestHost_str: "example.org", DestPort_u32: 443, CreatedTime_dt: now(), LastCommTime_dt: now(), SendSize_u64: 2048, RecvSize_u64: 65536, TcpStatus_u32: 2 }] };
+    }
+    case "EnumDHCP": {
+      const h = hubOf();
+      if (!hubExt(state, h.HubName_str).natEnabled) return { HubName_str: h.HubName_str, DhcpTable: [] };
+      return { HubName_str: h.HubName_str, DhcpTable: [{ Id_u32: 1, LeasedTime_dt: now(), ExpireTime_dt: now(), MacAddress_bin: Buffer.from([0x02, 0, 0, 0, 0, 1]).toString("base64"), IpAddress_ip: "192.168.30.10", Mask_u32: 0, Hostname_str: "client-1" }] };
+    }
+
+    // ---- local bridge
+    case "GetBridgeSupport": serverOnly(); return { IsBridgeSupportedOs_bool: true, IsWinPcapNeeded_bool: false };
+    case "EnumEthernet": serverOnly(); return { EthList: [{ DeviceName_str: "eth0", NetworkConnectionName_utf: "" }, { DeviceName_str: "eth1", NetworkConnectionName_utf: "" }] };
+    case "EnumLocalBridge": serverOnly(); return { LocalBridgeList: state.bridges };
+    case "AddLocalBridge": {
+      serverOnly();
+      hubOf(String(p.HubNameLB_str ?? ""));
+      if (state.bridges.some((b) => b.DeviceName_str === p.DeviceName_str && b.HubNameLB_str === p.HubNameLB_str)) throw ERR_OBJECT_EXISTS();
+      const b = { DeviceName_str: String(p.DeviceName_str), HubNameLB_str: String(p.HubNameLB_str), Online_bool: true, Active_bool: true, TapMode_bool: !!p.TapMode_bool };
+      state.bridges.push(b);
+      return b;
+    }
+    case "DeleteLocalBridge": {
+      serverOnly();
+      const i = state.bridges.findIndex((b) => b.DeviceName_str === p.DeviceName_str && b.HubNameLB_str === p.HubNameLB_str);
+      if (i < 0) throw ERR_OBJECT_NOT_FOUND();
+      return state.bridges.splice(i, 1)[0];
+    }
+
+    // ---- clustering
+    case "GetFarmSetting": {
+      serverOnly();
+      // Like the real server: no Ports_u32 / NumPort_u32 keys when the list is empty.
+      const { Ports_u32, ...rest } = state.farm;
+      return Ports_u32.length ? { ...rest, NumPort_u32: Ports_u32.length, Ports_u32 } : rest;
+    }
+    case "SetFarmSetting": {
+      serverOnly();
+      const t = Number(p.ServerType_u32 ?? 0);
+      if (t === 2 && !p.ControllerName_str) throw new RpcErr(9, "Invalid parameter.");
+      state.farm = {
+        ServerType_u32: t, Ports_u32: Array.isArray(p.Ports_u32) ? (p.Ports_u32 as number[]) : [], PublicIp_ip: String(p.PublicIp_ip ?? "0.0.0.0"),
+        ControllerName_str: String(p.ControllerName_str ?? ""), ControllerPort_u32: Number(p.ControllerPort_u32 ?? 443),
+        MemberPasswordPlaintext_str: "", Weight_u32: Number(p.Weight_u32 ?? 100), ControllerOnly_bool: !!p.ControllerOnly_bool,
+      };
+      return p;
+    }
+    case "EnumFarmMember":
+      serverOnly();
+      if (state.farm.ServerType_u32 !== 1) throw new RpcErr(46, "The connection destination is not a cluster controller.");
+      return { NumFarm_u32: 1, FarmMemberList: [{ Id_u32: 1, Controller_bool: true, ConnectedTime_dt: now(), Ip_ip: "127.0.0.1", Hostname_str: "mock-host", Point_u32: 1000, NumSessions_u32: 1, NumTcpConnections_u32: 2, NumHubs_u32: state.hubs.length, AssignedClientLicense_u32: 0, AssignedBridgeLicense_u32: 0 }] };
+    case "GetFarmInfo":
+      serverOnly();
+      if (state.farm.ServerType_u32 !== 1 || p.Id_u32 !== 1) throw ERR_OBJECT_NOT_FOUND();
+      return { Id_u32: 1, Controller_bool: true, ConnectedTime_dt: now(), Ip_ip: "127.0.0.1", Hostname_str: "mock-host", Point_u32: 1000, NumPort_u32: 1, Ports_u32: [443], ServerCert_bin: "", NumFarmHub_u32: state.hubs.length, HubsList: state.hubs.map((h) => ({ HubName_str: h.HubName_str, DynamicHub_bool: false })), NumSessions_u32: 1, NumTcpConnections_u32: 2, Weight_u32: state.farm.Weight_u32 };
+    case "GetFarmConnectionStatus":
+      serverOnly();
+      if (state.farm.ServerType_u32 !== 2) throw new RpcErr(55, "This is not a cluster member server.");
+      return { Ip_ip: "127.0.0.1", Port_u32: state.farm.ControllerPort_u32, Online_bool: false, LastError_u32: 1, StartedTime_dt: now(), FirstConnectedTime_dt: NEVER, CurrentConnectedTime_dt: NEVER, NumTry_u32: 3, NumConnected_u32: 0, NumFailed_u32: 3 };
     default:
       throw ERR_UNSUPPORTED();
   }
@@ -330,10 +578,10 @@ export interface MockServer {
   stop(): void;
 }
 
-function selfSignedCert(): { cert: string; key: string } {
+function selfSignedCert(cn = "localhost"): { cert: string; key: string } {
   const dir = mkdtempSync(join(tmpdir(), "se-mock-"));
   try {
-    const r = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+    const r = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", `/CN=${cn.replace(/[^A-Za-z0-9.-]/g, "")}`,
       "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdout: "ignore", stderr: "pipe" });
     if (r.exitCode !== 0) throw new Error("openssl failed: " + r.stderr.toString());
     return { cert: readFileSync(join(dir, "cert.pem"), "utf8"), key: readFileSync(join(dir, "key.pem"), "utf8") };

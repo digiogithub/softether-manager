@@ -2,13 +2,16 @@
 // sessions, cascade connections, access lists and hub status.
 
 import { useState } from "react";
+import { readFileSync } from "node:fs";
+import { b64ToHex, certSummary, serialHexToB64, toDerBase64 } from "../api/cert.ts";
 import { AUTH_TYPES, bytes, dateTime, sessionKind, validUserName } from "../api/format.ts";
 import type { AccessItem, GroupItem, LinkItem, SessionItem, UserItem } from "../api/types.ts";
 import type { Session } from "./ConnectScreen.tsx";
+import { AuthTab, SecureNatTab } from "./HubExtraTabs.tsx";
 import { useAction, useLoad } from "./hooks.ts";
-import { Badge, Btn, C, Col, Confirm, ErrorBar, Field, KV, Modal, Panel, Row, T, Table, Tabs, Toolbar } from "./kit.tsx";
+import { Badge, Btn, C, Col, Confirm, ErrorBar, Field, KV, Modal, Panel, PathField, Row, T, Table, Tabs, Toolbar } from "./kit.tsx";
 
-const HUB_TABS = ["Status", "Users", "Groups", "Sessions", "Cascade Connections", "Access Lists"];
+const HUB_TABS = ["Status", "Users", "Groups", "Sessions", "SecureNAT", "Authentication", "Cascade Connections", "Access Lists"];
 
 export function HubScreen(props: { session: Session; hub: string; onBack: () => void; initialTab?: string }) {
   const [tab, setTab] = useState(props.initialTab && HUB_TABS.includes(props.initialTab) ? props.initialTab : "Status");
@@ -30,6 +33,8 @@ export function HubScreen(props: { session: Session; hub: string; onBack: () => 
         {tab === "Users" ? <UsersTab {...p} /> : null}
         {tab === "Groups" ? <GroupsTab {...p} /> : null}
         {tab === "Sessions" ? <SessionsTab {...p} /> : null}
+        {tab === "SecureNAT" ? <SecureNatTab {...p} /> : null}
+        {tab === "Authentication" ? <AuthTab {...p} /> : null}
         {tab === "Cascade Connections" ? <LinksTab {...p} /> : null}
         {tab === "Access Lists" ? <AccessTab {...p} /> : null}
       </div>
@@ -106,7 +111,18 @@ interface UserForm {
   authType: number;
   password: string;
   password2: string;
+  /** AuthType 2: fixed certificate, DER base64 (from GetUser or a file). */
+  certB64: string;
+  certPath: string;
+  /** AuthType 3: CN and optional serial (hex) restriction. */
+  cn: string;
+  serialHex: string;
+  /** AuthType 4 / 5: external user name (blank = same as user name). */
+  radiusName: string;
+  ntName: string;
 }
+
+const EMPTY_AUTH = { certB64: "", certPath: "", cn: "", serialHex: "", radiusName: "", ntName: "" };
 
 function UsersTab({ session, hub }: TabProps) {
   const rpc = session.rpc;
@@ -120,7 +136,8 @@ function UsersTab({ session, hub }: TabProps) {
   const openEdit = async (name: string) => {
     await act.run(async () => {
       const u = await rpc.getUser(hub, name);
-      setForm({ mode: "edit", data: { name: u.Name_str, group: u.GroupName_str, realname: u.Realname_utf, note: u.Note_utf, authType: u.AuthType_u32, password: "", password2: "" } });
+      setForm({ mode: "edit", data: { name: u.Name_str, group: u.GroupName_str, realname: u.Realname_utf, note: u.Note_utf, authType: u.AuthType_u32, password: "", password2: "",
+        certB64: u.UserX_bin ?? "", certPath: "", cn: u.CommonName_utf ?? "", serialHex: b64ToHex(u.Serial_bin), radiusName: u.RadiusUsername_utf ?? "", ntName: u.NtUsername_utf ?? "" } });
     });
   };
 
@@ -146,7 +163,7 @@ function UsersTab({ session, hub }: TabProps) {
         empty={users.loading ? "Loading..." : "No users"}
       />
       <Toolbar>
-        <Btn label="New" kind="primary" onClick={() => setForm({ mode: "create", data: { name: "", group: "", realname: "", note: "", authType: 1, password: "", password2: "" } })} testId="user-new" />
+        <Btn label="New" kind="primary" onClick={() => setForm({ mode: "create", data: { name: "", group: "", realname: "", note: "", authType: 1, password: "", password2: "", ...EMPTY_AUTH } })} testId="user-new" />
         <Btn label="Edit" disabled={!sel} onClick={() => sel && void openEdit(sel)} />
         <Btn label="Delete" kind="danger" disabled={!sel} onClick={() => sel && setConfirmDel(sel)} />
         <Btn label="Refresh" onClick={users.reload} />
@@ -161,6 +178,10 @@ function UsersTab({ session, hub }: TabProps) {
             const params = {
               HubName_str: hub, Name_str: f.name, GroupName_str: f.group, Realname_utf: f.realname, Note_utf: f.note,
               AuthType_u32: f.authType, ...(f.authType === 1 && f.password ? { Auth_Password_str: f.password } : {}),
+              ...(f.authType === 2 ? { UserX_bin: f.certB64 } : {}),
+              ...(f.authType === 3 ? { CommonName_utf: f.cn, Serial_bin: serialHexToB64(f.serialHex) } : {}),
+              ...(f.authType === 4 ? { RadiusUsername_utf: f.radiusName } : {}),
+              ...(f.authType === 5 ? { NtUsername_utf: f.ntName } : {}),
             };
             const ok = await act.run(() => (form.mode === "create" ? rpc.createUser(params) : rpc.updateUser(params)));
             if (ok) {
@@ -181,14 +202,26 @@ function UserDialog(props: { mode: "create" | "edit"; initial: UserForm; groups:
   const [f, setF] = useState(props.initial);
   const [err, setErr] = useState<string | null>(null);
   const up = (p: Partial<UserForm>) => setF((x) => ({ ...x, ...p }));
-  const supported = f.authType === 0 || f.authType === 1;
   const submit = () => {
+    let out = f;
     if (!validUserName(f.name)) return setErr("User name: letters, digits, '-', '_', '.', '@'");
+    if (f.authType === 2) {
+      if (f.certPath) {
+        try {
+          const der = toDerBase64(readFileSync(f.certPath));
+          if (!certSummary(der)) return setErr("Not a valid X.509 certificate");
+          out = { ...f, certB64: der };
+        } catch (e) {
+          return setErr(`Cannot read certificate: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+      if (!out.certB64) return setErr("Select the user's certificate file");
+    }
     if (f.authType === 1) {
       if (props.mode === "create" && !f.password) return setErr("Password is required");
       if (f.password !== f.password2) return setErr("Passwords do not match");
     }
-    props.onSave(f);
+    props.onSave(out);
   };
   return (
     <Modal title={props.mode === "create" ? "Create New User" : `User Properties: ${f.name}`} onClose={props.onCancel} width={540}>
@@ -210,12 +243,29 @@ function UserDialog(props: { mode: "create" | "edit"; initial: UserForm; groups:
       <Col gap={4}>
         <T size={12} color={C.muted}>Auth type</T>
         <Row gap={6} style={{ flexWrap: "wrap" }}>
-          {[0, 1].map((a) => (
-            <Btn key={a} label={AUTH_TYPES[a]!} small kind={f.authType === a ? "primary" : "normal"} onClick={() => up({ authType: a })} />
+          {[0, 1, 2, 3, 4, 5].map((a) => (
+            <Btn key={a} label={AUTH_TYPES[a]!} small kind={f.authType === a ? "primary" : "normal"} onClick={() => up({ authType: a })} testId={`user-auth-${a}`} />
           ))}
-          {!supported ? <Badge label={`${AUTH_TYPES[f.authType]} (edit not supported, kept)`} color={C.warn} /> : null}
         </Row>
       </Col>
+      {f.authType === 2 ? (
+        <Col gap={6}>
+          <PathField label="Client certificate file (PEM or DER)" value={f.certPath} onChange={(v) => up({ certPath: v })} width={500} />
+          {f.certB64 ? <T size={12} color={C.muted}>Current: {certSummary(f.certB64)?.subject ?? "unparseable certificate"}</T> : null}
+        </Col>
+      ) : null}
+      {f.authType === 3 ? (
+        <Col gap={6}>
+          <Row gap={12}>
+            <Field label="Required CN (blank = any)" value={f.cn} onChange={(v) => up({ cn: v })} width={244} />
+            <Field label="Required serial, hex (blank = any)" value={f.serialHex} onChange={(v) => up({ serialHex: v })} width={244} />
+          </Row>
+          <T size={12} color={C.faint}>The certificate must be signed by a CA in this hub's trusted CA list (Authentication tab).</T>
+        </Col>
+      ) : null}
+      {f.authType === 4 ? <Field label="User name on the RADIUS server (blank = same)" value={f.radiusName} onChange={(v) => up({ radiusName: v })} width={500} testId="user-radius-name" /> : null}
+      {f.authType === 5 ? <Field label="NT domain user name (blank = same)" value={f.ntName} onChange={(v) => up({ ntName: v })} width={500} /> : null}
+      {f.authType === 4 || f.authType === 5 ? <T size={12} color={C.faint}>RADIUS / NT authentication uses the hub's RADIUS server (Authentication tab). NT domain auth only works on Windows servers.</T> : null}
       {f.authType === 1 ? (
         <Row gap={12}>
           <Field label={props.mode === "edit" ? "New password (blank = keep)" : "Password"} value={f.password} onChange={(v) => up({ password: v })} secret width={244} testId="user-password" />
